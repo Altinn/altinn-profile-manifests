@@ -1,7 +1,7 @@
 name: Publish artifacts (reusable)
 
 # Validates a commit on main and pushes its manifests and syncroot artifacts to the registry,
-# tagged with the short sha. It moves no environment tag: ci-cd-publish.yml and dispatch-deploy.yml do that.
+# tagged with the short sha. It moves no environment tag: ci-cd-publish.yml and workflow-deploy.yml do that.
 on:
   workflow_call:
     inputs:

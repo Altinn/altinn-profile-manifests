@@ -1,0 +1,43 @@
+name: Deploy release
+run-name: Deploy release ${{ inputs.version }} to ${{ inputs.environment }}
+
+# Deploys an app release to an environment. Always run it from main ("Use workflow from": main).
+# The release is pinned with a commit on main, published and deployed in one run. The versions
+# are listed in the packages of the app repo:
+# https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile
+# See workflow-deploy.yml for the rules, including the approval gates of TT02 and PROD.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy to
+        type: choice
+        required: true
+        options:
+          - at22
+          - at23
+          - yt01
+          - tt02
+          - prod
+      version:
+        description: Release version, e.g. 1.4.0
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy
+    uses: ./.github/workflows/workflow-deploy.yml
+    with:
+      environment: ${{ inputs.environment }}
+      kind: release
+      value: ${{ inputs.version }}
+    permissions:
+      contents: write
+      id-token: write
+    secrets:
+      DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
+      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
+      DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}

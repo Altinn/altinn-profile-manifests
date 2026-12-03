@@ -1,0 +1,41 @@
+name: Deploy manifests commit
+run-name: Deploy manifests commit ${{ inputs.commit || 'main' }} to ${{ inputs.environment }}
+
+# Deploys a commit of this repo as it is, for a rollback or for a config change that needs no new
+# app image. Always run it from main ("Use workflow from": main). Nothing is committed.
+# See workflow-deploy.yml for the rules, including the approval gates of TT02 and PROD.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy to
+        type: choice
+        required: true
+        options:
+          - at22
+          - at23
+          - yt01
+          - tt02
+          - prod
+      commit:
+        description: Commit sha on main of this repo, or empty for the latest commit
+        type: string
+        required: false
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy
+    uses: ./.github/workflows/workflow-deploy.yml
+    with:
+      environment: ${{ inputs.environment }}
+      kind: manifests-commit
+      value: ${{ inputs.commit }}
+    permissions:
+      contents: write
+      id-token: write
+    secrets:
+      DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
+      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
+      DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
