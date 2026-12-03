@@ -27,11 +27,11 @@ Run **Deploy** from `main`, with the environment, a `kind` and a `value`:
 | Kind | Value | Effect |
 |---|---|---|
 | `release` | The version, for example `1.4.0` | An app release. It is pinned for the environment with a commit on `main`, published and deployed in one run |
-| `hotfix` | The tag, for example `hotfix-fix-x-abc1234` | A hotfix build, deployed the same way |
-| `app-build` | The tag, for example `main-abc1234` or `feature-x-abc1234` | Any other app build, deployed the same way. AT and YT01 only |
+| `hotfix` | The app repo branch, for example `hotfix/fix-x` | The image of the newest commit of the branch, deployed the same way |
+| `app-build` | The app repo branch, for example `main` or `feature/x` | The image of the newest commit of the branch, deployed the same way. AT and YT01 only |
 | `manifests-commit` | A commit sha of this repo, or empty for the tip of `main` | The commit as it is: a rollback, or a config change that needs no new app image. Nothing is committed |
 
-App image tags are listed in the [packages of the app repo](https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile).
+Released versions are listed in the [packages of the app repo](https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). For a branch, the newest commit must have an image: if it doesn't, Deploy stops and links to **Build image** in the app repo. The plan summary shows what the environment runs now and what it will run, which is what a TT02 or PROD approver should check.
 
 TT02 and PROD only take releases (`X.Y.Z`) and hotfix builds (`hotfix-...`). A release only goes to PROD if TT02 is pinned to it. A hotfix build, and a rollback with `manifests-commit`, are exempt.
 
@@ -55,8 +55,8 @@ The file name starts with how the workflow is started:
 
 | File | Name in the Actions tab | Started by |
 |---|---|---|
-| `ci-cd-publish.yml` | Publish | A push to `main` that changes config or the publish workflows |
-| `ci-cd-bump-image-tag.yml` | Bump image tag | The app repo, with the `update_image_tag` event |
+| `ci-cd-publish.yml` | Publish (automatic) | A push to `main` that changes config or the publish workflows |
+| `ci-cd-bump-image-tag.yml` | Bump image tag (automatic) | The app repo, with the `update_image_tag` event |
 | `dispatch-deploy.yml` | Deploy | Someone, from `main` |
 | `workflow-publish-artifacts.yml` | Publish artifacts (reusable) | Publish and Deploy |
 | `workflow-promote.yml` | Promote (reusable) | Publish and Deploy |

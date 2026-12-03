@@ -1,4 +1,4 @@
-name: Bump image tag
+name: Bump image tag (automatic)
 run-name: Bump the AT environments to ${{ github.event.client_payload.image_tag }}
 
 # Changes the app image tag of the AT environments together with a single commit on main,

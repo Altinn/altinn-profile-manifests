@@ -6,15 +6,17 @@ run-name: Deploy ${{ inputs.kind }} ${{ inputs.value || 'main' }} to ${{ inputs.
 # 'kind' says what is deployed and 'value' is the one thing that identifies it:
 #
 #   release           An app release, for example 1.4.0.
-#   hotfix            A hotfix build of the app, for example hotfix-fix-x-abc1234.
-#   app-build         Any other app build, for example main-abc1234 or feature-x-abc1234.
+#   hotfix            A hotfix branch of the app repo, for example hotfix/fix-x.
+#   app-build         Any other branch of the app repo, for example main or feature/x.
 #   manifests-commit  A commit on main in this repo (not the app repo), as it is: a rollback.
 #                     Empty value means the tip of main, for config changes that need no new app image.
 #
-# The first three are app image tags, listed in the packages of the app repo
-# (https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). The tag is pinned
-# for the environment with a commit on main in this repo, the artifacts for that commit are
-# published and the environment tag is moved, in one run. A manifests-commit commits nothing.
+# The first three are app images, listed in the packages of the app repo
+# (https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). For a branch the
+# image of its newest commit is used, and the deploy is denied if that commit has no image. Its
+# tag is pinned for the environment with a commit on main in this repo, the artifacts for that
+# commit are published and the environment tag is moved, in one run. A manifests-commit
+# commits nothing.
 #
 # Note: The AT environments also follow every merge to main through ci-cd-publish.yml. This 
 # workflow can still be used for feature branch testing in a single AT environment.
@@ -37,7 +39,7 @@ on:
           - tt02
           - prod
       kind:
-        description: What to deploy. The first three are app image tags, a manifests-commit is a commit of this repo. TT02 and PROD only take a release or a hotfix.
+        description: What to deploy. The first three are app images, a manifests-commit is a commit of this repo. TT02 and PROD only take a release or a hotfix.
         type: choice
         required: true
         options:
@@ -46,7 +48,7 @@ on:
           - app-build
           - manifests-commit
       value:
-        description: "release: version, for example 1.4.0. hotfix: tag, for example hotfix-fix-x-abc1234. app-build: tag, for example main-abc1234 or feature-x-abc1234 (tags are listed at https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). manifests-commit: commit sha of this repo, not the app repo (empty means the tip of main)."
+        description: "release: version, for example 1.4.0 (versions are listed at https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). hotfix: app repo branch, for example hotfix/fix-x. app-build: app repo branch, for example main or feature/x. manifests-commit: commit sha of this repo, not the app repo (empty means the tip of main)."
         type: string
         required: false
 
@@ -89,12 +91,12 @@ jobs:
               [[ "${VALUE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
                 || fail "A release is a version such as 1.4.0, not '${VALUE}'." ;;
             hotfix)
-              [[ "${VALUE}" =~ ^hotfix-.+ ]] \
-                || fail "A hotfix build is a tag such as hotfix-fix-x-abc1234, not '${VALUE}'." ;;
+              [[ "${VALUE}" =~ ^hotfix/.+ ]] \
+                || fail "A hotfix is a branch such as hotfix/fix-x, not '${VALUE}'." ;;
             app-build)
-              [ -n "${VALUE}" ] || fail "Give the image tag of the app build, for example main-abc1234."
-              if [[ "${VALUE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "${VALUE}" =~ ^hotfix- ]]; then
-                fail "'${VALUE}' is a release or a hotfix build. Pick that kind instead."
+              [ -n "${VALUE}" ] || fail "Give the branch to deploy, for example main or feature/x."
+              if [[ "${VALUE}" =~ ^hotfix/ ]]; then
+                fail "'${VALUE}' is a hotfix branch. Pick the kind hotfix instead."
               fi ;;
             manifests-commit) ;;
             *) fail "Unknown kind '${KIND}'." ;;
@@ -140,13 +142,30 @@ jobs:
           KIND: ${{ inputs.kind }}
           VALUE: ${{ inputs.value }}
           RUN_BY: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -uo pipefail
           fail() { echo "::error::$*"; exit 1; }
 
+          branch_note=""
           if [ "${MODE}" = tag ]; then
             image_tag="${VALUE}"
             short_sha=""
+            if [ "${KIND}" != release ]; then
+              # The image of the newest commit of the branch, named by Build image as <branch slug>-<sha7>.
+              slug="$(printf '%s' "${VALUE}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g' | cut -c1-60 | sed -E 's/^[-.]+//; s/[-.]+$//')"
+              encoded="$(jq -rn --arg b "${VALUE}" '$b|@uri')"
+              tip="$(gh api "repos/Altinn/altinn-profile/branches/${encoded}" --jq .commit.sha 2>/dev/null)" \
+                || fail "'${VALUE}' is not a branch of the app repo."
+              image_tag="${slug}-${tip:0:7}"
+              scripts/image-exists.sh "${image_tag}"
+              case $? in
+                0) branch_note="the image of the newest commit of the branch \`${VALUE}\` (\`${tip:0:7}\`)" ;;
+                1) fail "The newest commit of '${VALUE}' (${tip:0:7}) has no image. Build it first: https://github.com/Altinn/altinn-profile/actions/workflows/build-image.yml (Run workflow, Use workflow from: ${VALUE})." ;;
+                *) exit 1 ;;
+              esac
+            fi
           else
             image_tag="$(yq '.images[0].newTag' "manifests/image/${ENVIRONMENT}/kustomization.yaml")"
             short_sha="$(git rev-parse --short HEAD)"
@@ -181,13 +200,25 @@ jobs:
 
           echo "short_sha=${short_sha}" >> "$GITHUB_OUTPUT"
           echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+
+          current="$(gh api -H "Accept: application/vnd.github.raw" "repos/${REPO}/contents/manifests/image/${ENVIRONMENT}/kustomization.yaml?ref=main" | yq '.images[0].newTag')" \
+            || current="unknown"
+
           {
             echo "### Plan: ${ENVIRONMENT}"
-            echo "- App image \`${image_tag}\`"
+            echo "- App image \`${image_tag}\`${branch_note:+, ${branch_note}}"
             if [ "${MODE}" = tag ]; then
               echo "- Pinned with a new commit on main, then published and deployed"
             else
               echo "- Commit \`${short_sha}\`, as it is"
+            fi
+            echo
+            echo "| Environment | Now | After |"
+            echo "| --- | --- | --- |"
+            echo "| ${ENVIRONMENT} | \`${current}\` | \`${image_tag}\` |"
+            if [ "${current}" = "${image_tag}" ]; then
+              echo
+              echo "The app image does not change."
             fi
             echo
             echo "| Input | Value |"
@@ -223,7 +254,7 @@ jobs:
   # A new app version is pinned with a commit on main, so git keeps the history of what each
   # environment was moved to, and by whom.
   bump:
-    name: Pin ${{ inputs.value }} for ${{ inputs.environment }}
+    name: Pin ${{ needs.plan.outputs.image_tag }} for ${{ inputs.environment }}
     needs: [plan, gate-tt02, gate-prod]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'tag' && contains(fromJSON('["success","skipped"]'), needs.gate-tt02.result) && contains(fromJSON('["success","skipped"]'), needs.gate-prod.result) }}
     runs-on: ubuntu-latest

@@ -1,4 +1,4 @@
-name: Publish
+name: Publish (automatic)
 run-name: Publish ${{ github.sha }}
 
 # Publishes the artifacts for every commit on main that changes the config, and moves the AT
