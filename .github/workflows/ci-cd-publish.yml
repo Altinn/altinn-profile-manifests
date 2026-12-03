@@ -1,8 +1,8 @@
-name: Publish
+name: Publish (automatic)
 run-name: Publish ${{ github.sha }}
 
-# Publishes the artifacts for every commit on main that changes the config, and moves the AT22 and
-# AT23 tags onto them. Those two deploy automatically. YT01, TT02 and PROD only change when
+# Publishes the artifacts for every commit on main that changes the config, and moves the AT
+# tags onto them. The AT environments deploy automatically. YT01, TT02 and PROD only change when
 # someone runs dispatch-deploy.yml.
 on:
   push:
@@ -55,3 +55,62 @@ jobs:
       DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
       DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
       DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
+
+  # Runs whatever the outcome, so one summary says what this run did.
+  result:
+    name: Result
+    needs: [publish, promote]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Write the result
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_BY: ${{ github.actor }}
+          SHA: ${{ github.sha }}
+          PUBLISH: ${{ needs.publish.result }}
+          PROMOTE: ${{ needs.promote.result }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit
+        run: |
+          set -uo pipefail
+          label() {
+            case "$1" in
+              success) echo "done" ;;
+              skipped) echo "not run" ;;
+              failure) echo "failed" ;;
+              *) echo "$1" ;;
+            esac
+          }
+
+          if [ "${EVENT_NAME}" = push ]; then
+            trigger="push to main that changed the config"
+          else
+            trigger="started by hand or by a bump of the image tag"
+          fi
+
+          {
+            echo "### Publish ${SHA:0:7} and deploy to the AT environments"
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Commit | [${SHA:0:7}](${COMMIT_URL}/${SHA}) |"
+            echo "| Trigger | ${trigger} (${RUN_BY}) |"
+            echo "| Publish | $(label "${PUBLISH}") |"
+            echo "| Deploy to AT | $(label "${PROMOTE}") |"
+            echo
+            echo "The AT environments move to this commit. The app image each one runs is its pin in this commit:"
+            echo
+            echo "| Environment | App image |"
+            echo "| --- | --- |"
+            for file in manifests/image/at*/kustomization.yaml; do
+              env="$(basename "$(dirname "${file}")")"
+              echo "| ${env} | \`$(yq '.images[0].newTag' "${file}")\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,20 +1,14 @@
-name: Bump image tag
-run-name: Bump ${{ github.event.client_payload.environments || github.event.client_payload.environment }} to ${{ github.event.client_payload.image_tag }}
+name: Bump image tag (automatic)
+run-name: Bump the AT environments to ${{ github.event.client_payload.image_tag }}
 
-# Changes the app image tag of AT22 and AT23 with a single commit on main,
+# Changes the app image tag of the AT environments together with a single commit on main,
 # and starts ci-cd-publish.yml. The altinn-profile repo calls this when it has built an image:
 #
 #   gh api repos/Altinn/altinn-profile-manifests/dispatches \
-#     -f event_type=update_image_tag \
-#     -f 'client_payload[environments]=at22,at23' -f 'client_payload[image_tag]=main-abc1234'
+#     -f event_type=update_image_tag -f 'client_payload[image_tag]=main-abc1234'
 #
-# `environments` is a comma separated list of the environments to bump. A single `environment`
-# also works.
-#
-# To put a build on one environment by hand, run Deploy with image_tag instead. YT01, TT02 and PROD
-# are not bumped from here: they are deployed with Deploy (TT02 and PROD behind approval gates).
-# Publish only moves the at22 and at23 tags, so a bump of any other environment would pin it
-# without ever deploying it.
+# The AT environments move together or not at all. To put a build on one environment, or on YT01, TT02
+# or PROD, run Deploy instead (TT02 and PROD behind approval gates).
 #
 # Needs a token for the dispatch that can write to this repo. The commit is pushed with the
 # workflow's own token, so main must not require pull requests until a GitHub App can bypass the
@@ -27,7 +21,7 @@ permissions: {}
 
 jobs:
   bump:
-    name: Bump ${{ github.event.client_payload.environments || github.event.client_payload.environment }}
+    name: Bump the AT environments
     runs-on: ubuntu-latest
     # Everything that pushes to main takes turns.
     concurrency:
@@ -49,21 +43,10 @@ jobs:
       - name: Validate inputs
         env:
           # Via env, not interpolated into the script, so crafted input can't inject commands.
-          ENVIRONMENTS: ${{ github.event.client_payload.environments || github.event.client_payload.environment }}
           IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
         run: |
           set -uo pipefail
           fail() { echo "::error::$*"; exit 1; }
-
-          [ -n "${ENVIRONMENTS}" ] || fail "No environment given."
-          IFS=',' read -r -a envs <<<"${ENVIRONMENTS}"
-          for env in "${envs[@]}"; do
-            case "${env}" in
-              at22|at23) ;;
-              yt01|tt02|prod) fail "${env} is not bumped from a dispatch. Run Deploy with image_tag." ;;
-              *) fail "Unknown environment '${env}'." ;;
-            esac
-          done
 
           [[ "${IMAGE_TAG}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]] \
             || fail "'${IMAGE_TAG}' is not a valid image tag."
@@ -78,18 +61,30 @@ jobs:
       - name: Update the tags and push
         id: update
         env:
-          ENVIRONMENTS: ${{ github.event.client_payload.environments || github.event.client_payload.environment }}
           IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
         run: |
           set -euo pipefail
 
-          IFS=',' read -r -a envs <<<"${ENVIRONMENTS}"
+          envs=(at22 at23)
           for env in "${envs[@]}"; do
             [ -f "manifests/image/${env}/kustomization.yaml" ] || { echo "::error::manifests/image/${env}/kustomization.yaml not found"; exit 1; }
           done
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Each environment goes to the tag on its own: one that is already on it stays as it is.
+          declare -A before
+          write_pins() {
+            {
+              echo "| Environment | Before | After | |"
+              echo "| --- | --- | --- | --- |"
+              for env in "${envs[@]}"; do
+                if [ "${before[${env}]}" = "${IMAGE_TAG}" ]; then change="already on it"; else change="moved"; fi
+                echo "| ${env} | \`${before[${env}]}\` | \`${IMAGE_TAG}\` | ${change} |"
+              done
+            } > "${RUNNER_TEMP}/pins.md"
+          }
 
           # Re-derive the edit from the current tip on every attempt: a run that loses the race
           # just applies its tag on top of the winner, so concurrent pushes never conflict.
@@ -98,20 +93,24 @@ jobs:
             git reset --hard refs/remotes/origin/main
 
             for env in "${envs[@]}"; do
+              before[${env}]="$(yq '.images[0].newTag' "manifests/image/${env}/kustomization.yaml")"
               yq -i '.images[0].newTag = strenv(IMAGE_TAG)' "manifests/image/${env}/kustomization.yaml"
             done
 
             if git diff --quiet; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
-              echo "${ENVIRONMENTS} already at ${IMAGE_TAG}, nothing to do."
+              echo "The AT environments are already at ${IMAGE_TAG}, nothing to do."
+              write_pins
               exit 0
             fi
 
-            git commit -am "chore: bump ${ENVIRONMENTS} image tag to ${IMAGE_TAG}"
+            git commit -am "chore: bump AT image tags to ${IMAGE_TAG}"
 
             echo "Push attempt ${attempt}..."
             if git push origin HEAD:refs/heads/main; then
               echo "changed=true" >> "$GITHUB_OUTPUT"
+              echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+              write_pins
               exit 0
             fi
 
@@ -121,6 +120,31 @@ jobs:
 
           echo "::error::Could not push after 5 attempts"
           exit 1
+
+      - name: Summary
+        if: always()
+        env:
+          IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
+          CHANGED: ${{ steps.update.outputs.changed }}
+          PIN_SHA: ${{ steps.update.outputs.sha }}
+          JOB_STATUS: ${{ job.status }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit
+        run: |
+          {
+            if [ "${JOB_STATUS}" != success ]; then
+              echo "### Bump of the AT environments to ${IMAGE_TAG:-?} failed"
+            elif [ "${CHANGED}" = true ]; then
+              echo "### Bumped the AT environments to ${IMAGE_TAG}"
+              echo "Pinned with commit [${PIN_SHA:0:7}](${COMMIT_URL}/${PIN_SHA}) on main. Publish is started for the commit."
+            else
+              echo "### The AT environments are already at ${IMAGE_TAG}"
+              echo "Nothing was committed and nothing is published."
+            fi
+            if [ -f "${RUNNER_TEMP}/pins.md" ]; then
+              echo
+              cat "${RUNNER_TEMP}/pins.md"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # The commit above is pushed with GITHUB_TOKEN, which does not start the push-triggered
       # Publish workflow. workflow_dispatch is exempt from that rule.
