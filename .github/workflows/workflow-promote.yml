@@ -93,7 +93,13 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           {
-            echo "### Deployed ${TAG} to ${ENVIRONMENT}"
+            echo "### Moved ${ENVIRONMENT} to commit ${TAG}"
             echo "The \`${ENVIRONMENT}\` tag now points at the manifests and syncroot artifacts of commit \`${TAG}\`."
-            echo "Flux picks it up within 10 minutes, or with \`flux reconcile source oci manifests -n product-profile\`."
+            echo
+            echo "Flux picks it up within 10 minutes. To follow it, with the cluster of the environment selected:"
+            echo '```sh'
+            echo "flux reconcile source oci manifests -n product-profile"
+            echo "flux get kustomizations -n product-profile"
+            echo "kubectl -n product-profile rollout status deploy/altinn-profile"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
