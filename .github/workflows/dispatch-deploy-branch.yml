@@ -1,0 +1,43 @@
+name: Deploy branch
+run-name: Deploy branch ${{ inputs.branch }} to ${{ inputs.environment }}
+
+# Deploys the image of the newest commit of a branch of the app repo to an environment. Always run
+# it from main ("Use workflow from": main). If that commit has no image the deploy is denied: build
+# it first with Build image in the app repo. The image is pinned with a commit on main, published
+# and deployed in one run. TT02 and PROD only take hotfix branches (hotfix/...).
+# See workflow-deploy.yml for the rules, including the approval gates of TT02 and PROD.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy to
+        type: choice
+        required: true
+        options:
+          - at22
+          - at23
+          - yt01
+          - tt02
+          - prod
+      branch:
+        description: App repo branch, e.g. feature/x or hotfix/fix-x
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy
+    uses: ./.github/workflows/workflow-deploy.yml
+    with:
+      environment: ${{ inputs.environment }}
+      kind: branch
+      value: ${{ inputs.branch }}
+    permissions:
+      contents: write
+      id-token: write
+    secrets:
+      DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
+      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
+      DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}

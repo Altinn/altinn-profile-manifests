@@ -3,7 +3,7 @@ run-name: Publish ${{ github.sha }}
 
 # Publishes the artifacts for every commit on main that changes the config, and moves the AT
 # tags onto them. The AT environments deploy automatically. YT01, TT02 and PROD only change when
-# someone runs dispatch-deploy.yml.
+# someone runs one of the Deploy workflows.
 on:
   push:
     branches:

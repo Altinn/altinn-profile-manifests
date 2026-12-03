@@ -17,29 +17,28 @@ Environments: `at22`, `at23`, `yt01`, `tt02`, `prod`.
 | Environment | How it changes |
 |---|---|
 | AT | Automatically: **Publish** runs after every merge to `main` that changes config, and the app repo bumps the image tag after each build |
-| YT01 | Run **Deploy**. It is ad hoc for now: nothing moves it automatically |
-| TT02, PROD | Run **Deploy**. It waits for the approval gate before anything is committed |
+| YT01 | Run one of the **Deploy** workflows. It is ad hoc for now: nothing moves it automatically |
+| TT02, PROD | Run **Deploy release**, or **Deploy branch** for a hotfix. It waits for the approval gate before anything is committed |
 
 ## Deploy
 
-Run **Deploy** from `main`, with the environment, a `kind` and a `value`:
+Three workflows deploy by hand. Run one from `main`, with the environment and one more input:
 
-| Kind | Value | Effect |
+| Workflow | Input | Effect |
 |---|---|---|
-| `release` | The version, for example `1.4.0` | An app release. It is pinned for the environment with a commit on `main`, published and deployed in one run |
-| `hotfix` | The app repo branch, for example `hotfix/fix-x` | The image of the newest commit of the branch, deployed the same way |
-| `app-build` | The app repo branch, for example `main` or `feature/x` | The image of the newest commit of the branch, deployed the same way. AT and YT01 only |
-| `manifests-commit` | A commit sha of this repo, or empty for the tip of `main` | The commit as it is: a rollback, or a config change that needs no new app image. Nothing is committed |
+| **Deploy release** | `version`, for example `1.4.0` | An app release. It is pinned for the environment with a commit on `main`, published and deployed in one run |
+| **Deploy branch** | `branch`, an app repo branch such as `feature/x` or `hotfix/fix-x` | The image of the newest commit of the branch, deployed the same way |
+| **Deploy manifests commit** | `commit`, a commit sha of this repo, or empty for the latest commit on `main` | The commit as it is: a rollback, or a config change that needs no new app image. Nothing is committed |
 
-Released versions are listed in the [packages of the app repo](https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). For a branch, the newest commit must have an image: if it doesn't, Deploy stops and links to **Build image** in the app repo. The plan summary shows what the environment runs now and what it will run, which is what a TT02 or PROD approver should check.
+Released versions are listed in the [packages of the app repo](https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). For a branch, the newest commit must have an image: if it doesn't, the deploy stops and links to **Build image** in the app repo. The plan summary shows what the environment runs now and what it will run, which is what a TT02 or PROD approver should check.
 
-TT02 and PROD only take releases (`X.Y.Z`) and hotfix builds (`hotfix-...`). A release only goes to PROD if TT02 is pinned to it. A hotfix build, and a rollback with `manifests-commit`, are exempt.
+The three share the logic in `workflow-deploy.yml`. TT02 and PROD only take releases (`X.Y.Z`) and hotfix branches (`hotfix/...`). A release only goes to PROD if TT02 is pinned to it. A hotfix branch, and a rollback with **Deploy manifests commit**, are exempt.
 
 The app version is data in `manifests/image/<env>/kustomization.yaml`, so what an environment runs is always the commit it follows, and the git history shows who moved it and when.
 
 ## From the app repo
 
-After building an image for the AT environments, the app repo dispatches `update_image_tag` with the image tag. **Bump image tag** pins it for all of them in one commit to `main` and starts **Publish**. The AT environments move together or not at all. To put a build on one environment, or on YT01, TT02 or PROD, use **Deploy** with the image tag, because Publish only moves the AT tags.
+After building an image for the AT environments, the app repo dispatches `update_image_tag` with the image tag. **Bump image tag** pins it for all of them in one commit to `main` and starts **Publish**. The AT environments move together or not at all. To put a build on one environment, or on YT01, TT02 or PROD, use one of the **Deploy** workflows, because Publish only moves the AT tags.
 
 ## Checks
 
@@ -57,7 +56,10 @@ The file name starts with how the workflow is started:
 |---|---|---|
 | `ci-cd-publish.yml` | Publish (automatic) | A push to `main` that changes config or the publish workflows |
 | `ci-cd-bump-image-tag.yml` | Bump image tag (automatic) | The app repo, with the `update_image_tag` event |
-| `dispatch-deploy.yml` | Deploy | Someone, from `main` |
+| `dispatch-deploy-release.yml` | Deploy release | Someone, from `main` |
+| `dispatch-deploy-branch.yml` | Deploy branch | Someone, from `main` |
+| `dispatch-deploy-manifests-commit.yml` | Deploy manifests commit | Someone, from `main` |
+| `workflow-deploy.yml` | Deploy (reusable) | The three Deploy workflows |
 | `workflow-publish-artifacts.yml` | Publish artifacts (reusable) | Publish and Deploy |
 | `workflow-promote.yml` | Promote (reusable) | Publish and Deploy |
 | `workflow-validate.yml` | Validate | Pull requests, and before every publish |
@@ -67,4 +69,4 @@ The file name starts with how the workflow is started:
 - The `DIS_SYNCROOT_AZURE_*` secrets, created by the platform team.
 - GitHub environments `TT02` and `PROD`, with required reviewers if the gates should wait for someone.
 - A token in the app repo that may dispatch events to this repo.
-- `main` must not require pull requests for now. **Deploy** and **Bump image tag** push their pin commits straight to `main` with the workflow's own token, which can't be added to a ruleset bypass list. Requiring pull requests needs a GitHub App that can bypass the ruleset (requested in Altinn/altinn-platform#4493).
+- `main` must not require pull requests for now. The **Deploy** workflows and **Bump image tag** push their pin commits straight to `main` with the workflow's own token, which can't be added to a ruleset bypass list. Requiring pull requests needs a GitHub App that can bypass the ruleset (requested in Altinn/altinn-platform#4493).

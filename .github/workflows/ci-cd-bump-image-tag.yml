@@ -8,7 +8,7 @@ run-name: Bump the AT environments to ${{ github.event.client_payload.image_tag 
 #     -f event_type=update_image_tag -f 'client_payload[image_tag]=main-abc1234'
 #
 # The AT environments move together or not at all. To put a build on one environment, or on YT01, TT02
-# or PROD, run Deploy instead (TT02 and PROD behind approval gates).
+# or PROD, run one of the Deploy workflows instead (TT02 and PROD behind approval gates).
 #
 # Needs a token for the dispatch that can write to this repo. The commit is pushed with the
 # workflow's own token, so main must not require pull requests until a GitHub App can bypass the

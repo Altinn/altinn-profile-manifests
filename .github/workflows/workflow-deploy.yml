@@ -1,60 +1,52 @@
-name: Deploy
-run-name: Deploy ${{ inputs.kind }} ${{ inputs.value || 'main' }} to ${{ inputs.environment }}
+name: Deploy (reusable)
 
-# Manual deploy to an environment. Always run it from main ("Use workflow from": main).
+# The deploy itself, started by hand with one of the workflows that call this one: Deploy release,
+# Deploy branch and Deploy manifests commit (dispatch-deploy-*.yml). Always from main.
 #
 # 'kind' says what is deployed and 'value' is the one thing that identifies it:
 #
 #   release           An app release, for example 1.4.0.
-#   hotfix            A hotfix branch of the app repo, for example hotfix/fix-x.
-#   app-build         Any other branch of the app repo, for example main or feature/x.
+#   branch            A branch of the app repo, for example main, feature/x or hotfix/fix-x.
 #   manifests-commit  A commit on main in this repo (not the app repo), as it is: a rollback.
 #                     Empty value means the tip of main, for config changes that need no new app image.
 #
-# The first three are app images, listed in the packages of the app repo
+# A release and a branch are app images, listed in the packages of the app repo
 # (https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). For a branch the
 # image of its newest commit is used, and the deploy is denied if that commit has no image. Its
 # tag is pinned for the environment with a commit on main in this repo, the artifacts for that
 # commit are published and the environment tag is moved, in one run. A manifests-commit
 # commits nothing.
 #
-# Note: The AT environments also follow every merge to main through ci-cd-publish.yml. This 
-# workflow can still be used for feature branch testing in a single AT environment.
+# Note: The AT environments also follow every merge to main through ci-cd-publish.yml. These
+# workflows can still be used for feature branch testing in a single AT environment.
 #
-# TT02 and PROD only take releases (X.Y.Z) and hotfix builds (hotfix-...). A release only goes to
+# TT02 and PROD only take releases (X.Y.Z) and hotfix branches (hotfix/...). A release only goes to
 # PROD if TT02 is pinned to it. Both pass an approval gate before anything is committed: a job in
 # the GitHub environment of the same name, where required reviewers can be added. The gate never
 # logs in to Azure.
 on:
-  workflow_dispatch:
+  workflow_call:
     inputs:
       environment:
-        description: Environment to deploy to
-        type: choice
+        description: Environment to deploy to (at22, at23, yt01, tt02, prod).
+        type: string
         required: true
-        options:
-          - at22
-          - at23
-          - yt01
-          - tt02
-          - prod
       kind:
-        description: What to deploy. TT02 and PROD only take a release or a hotfix
-        type: choice
+        description: What is deployed (release, branch or manifests-commit).
+        type: string
         required: true
-        options:
-          - release
-          - hotfix
-          - app-build
-          - manifests-commit
       value:
-        description: |-
-          release: version, e.g. 1.4.0
-          hotfix: app repo branch, e.g. hotfix/fix-x
-          app-build: app repo branch, e.g. feature/x
-          manifests-commit: commit sha on main of this manifests repo, or empty for its latest commit
+        description: The version, the branch or the commit sha, depending on the kind.
         type: string
         required: false
+        default: ""
+    secrets:
+      DIS_SYNCROOT_AZURE_CLIENT_ID:
+        required: true
+      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID:
+        required: true
+      DIS_SYNCROOT_AZURE_TENANT_ID:
+        required: true
 
 permissions: {}
 
@@ -94,14 +86,8 @@ jobs:
             release)
               [[ "${VALUE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
                 || fail "A release is a version such as 1.4.0, not '${VALUE}'." ;;
-            hotfix)
-              [[ "${VALUE}" =~ ^hotfix/.+ ]] \
-                || fail "A hotfix is a branch such as hotfix/fix-x, not '${VALUE}'." ;;
-            app-build)
-              [ -n "${VALUE}" ] || fail "Give the branch to deploy, for example main or feature/x."
-              if [[ "${VALUE}" =~ ^hotfix/ ]]; then
-                fail "'${VALUE}' is a hotfix branch. Pick the kind hotfix instead."
-              fi ;;
+            branch)
+              [ -n "${VALUE}" ] || fail "Give the branch to deploy, for example main or feature/x." ;;
             manifests-commit) ;;
             *) fail "Unknown kind '${KIND}'." ;;
           esac
@@ -182,7 +168,7 @@ jobs:
           case "${ENVIRONMENT}" in
             tt02|prod)
               if [[ ! "${image_tag}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ ! "${image_tag}" =~ ^hotfix-.+ ]]; then
-                fail "${ENVIRONMENT} only takes releases (X.Y.Z) and hotfix builds (hotfix-...), not '${image_tag}'."
+                fail "${ENVIRONMENT} only takes releases (X.Y.Z) and hotfix branches (hotfix/...), not '${image_tag}'."
               fi
               ;;
           esac
