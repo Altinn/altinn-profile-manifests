@@ -16,27 +16,30 @@ Environments: `at22`, `at23`, `yt01`, `tt02`, `prod`.
 
 | Environment | How it changes |
 |---|---|
-| AT22, AT23 | Automatically: **Publish** runs after every merge to `main` that changes config, and the app repo bumps the image tag after each build |
+| AT | Automatically: **Publish** runs after every merge to `main` that changes config, and the app repo bumps the image tag after each build |
 | YT01 | Run **Deploy**. It is ad hoc for now: nothing moves it automatically |
 | TT02, PROD | Run **Deploy**. It waits for the approval gate before anything is committed |
 
 ## Deploy
 
-Run **Deploy** from `main`, with the environment and one of:
+Run **Deploy** from `main`, with the environment, a `kind` and a `value`:
 
-| Input | Effect |
-|---|---|
-| `image_tag` | A new app version. It is pinned for the environment with a commit on `main`, published and deployed in one run |
-| `commit` | An earlier commit on `main`, as it is (a rollback). Nothing is committed |
-| neither | The tip of `main`, for config changes that need no new app version |
+| Kind | Value | Effect |
+|---|---|---|
+| `release` | The version, for example `1.4.0` | An app release. It is pinned for the environment with a commit on `main`, published and deployed in one run |
+| `hotfix` | The tag, for example `hotfix-fix-x-abc1234` | A hotfix build, deployed the same way |
+| `app-build` | The tag, for example `main-abc1234` or `feature-x-abc1234` | Any other app build, deployed the same way. AT and YT01 only |
+| `manifests-commit` | A commit sha of this repo, or empty for the tip of `main` | The commit as it is: a rollback, or a config change that needs no new app image. Nothing is committed |
 
-TT02 and PROD only take releases (`X.Y.Z`) and hotfix builds (`hotfix-...`). A release only goes to PROD if TT02 is pinned to it. A hotfix build, and a rollback with `commit`, are exempt.
+App image tags are listed in the [packages of the app repo](https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile).
+
+TT02 and PROD only take releases (`X.Y.Z`) and hotfix builds (`hotfix-...`). A release only goes to PROD if TT02 is pinned to it. A hotfix build, and a rollback with `manifests-commit`, are exempt.
 
 The app version is data in `manifests/image/<env>/kustomization.yaml`, so what an environment runs is always the commit it follows, and the git history shows who moved it and when.
 
 ## From the app repo
 
-After building an image for AT22 or AT23, the app repo dispatches `update_image_tag` with a comma separated list of environments and the image tag. **Bump image tag** commits it for all of them in one commit to `main` and starts **Publish**. YT01, TT02 and PROD are never bumped this way, because Publish only moves the AT22 and AT23 tags. They change with **Deploy**.
+After building an image for the AT environments, the app repo dispatches `update_image_tag` with the image tag. **Bump image tag** pins it for all of them in one commit to `main` and starts **Publish**. The AT environments move together or not at all. To put a build on one environment, or on YT01, TT02 or PROD, use **Deploy** with the image tag, because Publish only moves the AT tags.
 
 ## Checks
 

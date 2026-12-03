@@ -1,15 +1,23 @@
 name: Deploy
-run-name: Deploy ${{ inputs.image_tag || inputs.commit || 'main' }} to ${{ inputs.environment }}
+run-name: Deploy ${{ inputs.kind }} ${{ inputs.value || 'main' }} to ${{ inputs.environment }}
 
 # Manual deploy to an environment. Always run it from main ("Use workflow from": main).
 #
-#   image_tag   A new app version: pins it for the environment with a commit on main, publishes the
-#               artifacts for that commit and moves the environment tag, in one run.
-#   commit      An earlier commit on main, as it is (a rollback). Nothing is committed.
-#   (neither)   The tip of main as it is, for config changes that need no new app version.
+# 'kind' says what is deployed and 'value' is the one thing that identifies it:
 #
-# AT22 and AT23 also follow every merge to main through ci-cd-publish.yml. This is the way to YT01,
-# TT02 and PROD, and to put a specific build on any environment.
+#   release           An app release, for example 1.4.0.
+#   hotfix            A hotfix build of the app, for example hotfix-fix-x-abc1234.
+#   app-build         Any other app build, for example main-abc1234 or feature-x-abc1234.
+#   manifests-commit  A commit on main in this repo (not the app repo), as it is: a rollback.
+#                     Empty value means the tip of main, for config changes that need no new app image.
+#
+# The first three are app image tags, listed in the packages of the app repo
+# (https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). The tag is pinned
+# for the environment with a commit on main in this repo, the artifacts for that commit are
+# published and the environment tag is moved, in one run. A manifests-commit commits nothing.
+#
+# Note: The AT environments also follow every merge to main through ci-cd-publish.yml. This 
+# workflow can still be used for feature branch testing in a single AT environment.
 #
 # TT02 and PROD only take releases (X.Y.Z) and hotfix builds (hotfix-...). A release only goes to
 # PROD if TT02 is pinned to it. Both pass an approval gate before anything is committed: a job in
@@ -19,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: Environment to deploy to.
+        description: Environment to deploy to. TT02 and PROD wait for approval.
         type: choice
         required: true
         options:
@@ -28,12 +36,17 @@ on:
           - yt01
           - tt02
           - prod
-      image_tag:
-        description: New app version, for example 1.4.0 or hotfix-fix-x-abc1234. Leave empty to deploy a commit.
-        type: string
-        required: false
-      commit:
-        description: Earlier commit on main to deploy as it is, as a sha. Empty means the tip of main. Not with image_tag.
+      kind:
+        description: What to deploy. The first three are app image tags, a manifests-commit is a commit of this repo. TT02 and PROD only take a release or a hotfix.
+        type: choice
+        required: true
+        options:
+          - release
+          - hotfix
+          - app-build
+          - manifests-commit
+      value:
+        description: "release: version, for example 1.4.0. hotfix: tag, for example hotfix-fix-x-abc1234. app-build: tag, for example main-abc1234 or feature-x-abc1234 (tags are listed at https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). manifests-commit: commit sha of this repo, not the app repo (empty means the tip of main)."
         type: string
         required: false
 
@@ -55,8 +68,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ENVIRONMENT: ${{ inputs.environment }}
-          INPUT_TAG: ${{ inputs.image_tag }}
-          INPUT_COMMIT: ${{ inputs.commit }}
+          KIND: ${{ inputs.kind }}
+          VALUE: ${{ inputs.value }}
           WORKFLOW_REF: ${{ github.ref }}
           REPO: ${{ github.repository }}
         run: |
@@ -71,21 +84,34 @@ jobs:
             *) fail "Unknown environment '${ENVIRONMENT}'." ;;
           esac
 
-          [ -z "${INPUT_TAG}" ] || [ -z "${INPUT_COMMIT}" ] \
-            || fail "Set either 'image_tag' (a new app version) or 'commit' (an earlier commit), not both."
+          case "${KIND}" in
+            release)
+              [[ "${VALUE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+                || fail "A release is a version such as 1.4.0, not '${VALUE}'." ;;
+            hotfix)
+              [[ "${VALUE}" =~ ^hotfix-.+ ]] \
+                || fail "A hotfix build is a tag such as hotfix-fix-x-abc1234, not '${VALUE}'." ;;
+            app-build)
+              [ -n "${VALUE}" ] || fail "Give the image tag of the app build, for example main-abc1234."
+              if [[ "${VALUE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "${VALUE}" =~ ^hotfix- ]]; then
+                fail "'${VALUE}' is a release or a hotfix build. Pick that kind instead."
+              fi ;;
+            manifests-commit) ;;
+            *) fail "Unknown kind '${KIND}'." ;;
+          esac
 
           sha=""
-          if [ -n "${INPUT_TAG}" ]; then
+          if [ "${KIND}" != manifests-commit ]; then
             mode=tag
           else
             mode=commit
-            if [ -z "${INPUT_COMMIT}" ]; then
+            if [ -z "${VALUE}" ]; then
               sha="$(gh api "repos/${REPO}/commits/main" --jq .sha)"
             else
-              [[ "${INPUT_COMMIT}" =~ ^[0-9a-fA-F]{7,40}$ ]] \
-                || fail "'commit' must be a commit sha of at least 7 characters."
-              sha="$(gh api "repos/${REPO}/commits/${INPUT_COMMIT}" --jq .sha)" \
-                || fail "'${INPUT_COMMIT}' is not a commit in ${REPO}."
+              [[ "${VALUE}" =~ ^[0-9a-fA-F]{7,40}$ ]] \
+                || fail "A manifests-commit is a commit sha of at least 7 characters."
+              sha="$(gh api "repos/${REPO}/commits/${VALUE}" --jq .sha)" \
+                || fail "'${VALUE}' is not a commit in ${REPO}."
               # Only commits on main: that is what is reviewed.
               status="$(gh api "repos/${REPO}/compare/main...${sha}" --jq .status)"
               case "${status}" in
@@ -111,13 +137,15 @@ jobs:
         env:
           ENVIRONMENT: ${{ inputs.environment }}
           MODE: ${{ steps.resolve.outputs.mode }}
-          INPUT_TAG: ${{ inputs.image_tag }}
+          KIND: ${{ inputs.kind }}
+          VALUE: ${{ inputs.value }}
+          RUN_BY: ${{ github.actor }}
         run: |
           set -uo pipefail
           fail() { echo "::error::$*"; exit 1; }
 
           if [ "${MODE}" = tag ]; then
-            image_tag="${INPUT_TAG}"
+            image_tag="${VALUE}"
             short_sha=""
           else
             image_tag="$(yq '.images[0].newTag' "manifests/image/${ENVIRONMENT}/kustomization.yaml")"
@@ -161,6 +189,13 @@ jobs:
             else
               echo "- Commit \`${short_sha}\`, as it is"
             fi
+            echo
+            echo "| Input | Value |"
+            echo "| --- | --- |"
+            echo "| environment | \`${ENVIRONMENT}\` |"
+            echo "| kind | ${KIND} |"
+            echo "| value | ${VALUE:-not set} |"
+            echo "| started by | ${RUN_BY} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Approval gates. These jobs do nothing but run in the GitHub environment of the same name, so
@@ -188,7 +223,7 @@ jobs:
   # A new app version is pinned with a commit on main, so git keeps the history of what each
   # environment was moved to, and by whom.
   bump:
-    name: Pin ${{ inputs.image_tag }} for ${{ inputs.environment }}
+    name: Pin ${{ inputs.value }} for ${{ inputs.environment }}
     needs: [plan, gate-tt02, gate-prod]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'tag' && contains(fromJSON('["success","skipped"]'), needs.gate-tt02.result) && contains(fromJSON('["success","skipped"]'), needs.gate-prod.result) }}
     runs-on: ubuntu-latest
@@ -287,3 +322,65 @@ jobs:
       DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
       DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
       DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
+
+  # Runs whatever the outcome, so the run page always says what happened.
+  result:
+    name: Result
+    needs: [plan, gate-tt02, gate-prod, bump, publish, deploy]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Write the result
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE_TAG: ${{ needs.plan.outputs.image_tag }}
+          PLAN: ${{ needs.plan.result }}
+          GATE_TT02: ${{ needs.gate-tt02.result }}
+          GATE_PROD: ${{ needs.gate-prod.result }}
+          BUMP: ${{ needs.bump.result }}
+          PIN_SHA: ${{ needs.bump.outputs.sha }}
+          PUBLISH: ${{ needs.publish.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit
+        run: |
+          set -uo pipefail
+          label() {
+            case "$1" in
+              success) echo "done" ;;
+              skipped) echo "not run" ;;
+              failure) echo failed ;;
+              *) echo "$1" ;;
+            esac
+          }
+
+          {
+            if [ "${DEPLOY}" = success ]; then
+              echo "### Deployed ${IMAGE_TAG} to ${ENVIRONMENT}"
+            else
+              echo "### Not deployed to ${ENVIRONMENT}"
+            fi
+            echo
+            echo "| Step | Result |"
+            echo "| --- | --- |"
+            echo "| Plan | $(label "${PLAN}") |"
+            case "${ENVIRONMENT}" in
+              tt02) gate="${GATE_TT02}" ;;
+              prod) gate="${GATE_PROD}" ;;
+              *) gate="" ;;
+            esac
+            if [ -n "${gate}" ]; then
+              case "${gate}" in
+                success) echo "| Approval | approved |" ;;
+                failure) echo "| Approval | rejected |" ;;
+                *) echo "| Approval | $(label "${gate}") |" ;;
+              esac
+            fi
+            if [ "${BUMP}" = success ] && [ -n "${PIN_SHA}" ]; then
+              echo "| Pin | done, main at [${PIN_SHA:0:7}](${COMMIT_URL}/${PIN_SHA}) |"
+            else
+              echo "| Pin | $(label "${BUMP}") |"
+            fi
+            echo "| Publish | $(label "${PUBLISH}") |"
+            echo "| Deploy | $(label "${DEPLOY}") |"
+          } >> "$GITHUB_STEP_SUMMARY"
