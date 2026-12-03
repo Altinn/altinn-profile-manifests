@@ -259,6 +259,8 @@ jobs:
   publish:
     name: Publish
     needs: bump
+    # Without this the job is skipped when an earlier job in the chain (a gate) was skipped.
+    if: ${{ !cancelled() && needs.bump.result == 'success' }}
     uses: ./.github/workflows/workflow-publish-artifacts.yml
     with:
       sha: ${{ needs.bump.outputs.sha }}
