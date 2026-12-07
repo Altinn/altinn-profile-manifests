@@ -121,12 +121,39 @@ jobs:
           echo "::error::Could not push after 5 attempts"
           exit 1
 
+      # The pin commit from "Update the tags and push" is pushed with GITHUB_TOKEN, which does not
+      # start the push-triggered Publish workflow. workflow_dispatch is exempt from that rule.
+      - name: Start publish
+        id: publish
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN_SHA: ${{ steps.update.outputs.sha }}
+        run: |
+          set -euo pipefail
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run ci-cd-publish.yml --ref main
+
+          # The dispatch does not return the run. Find it by the pin commit it publishes, so a
+          # Publish started by someone else for another commit is never picked.
+          url=""
+          for _ in $(seq 1 10); do
+            sleep 3
+            url="$(gh run list --workflow ci-cd-publish.yml --event workflow_dispatch --branch main \
+              --created ">=${started}" --json url,headSha \
+              --jq ".[] | select(.headSha == \"${PIN_SHA}\") | .url" | head -n1)"
+            [ -n "${url}" ] && break
+          done
+          echo "url=${url}" >> "$GITHUB_OUTPUT"
+
       - name: Summary
         if: always()
         env:
           IMAGE_TAG: ${{ github.event.client_payload.image_tag }}
           CHANGED: ${{ steps.update.outputs.changed }}
           PIN_SHA: ${{ steps.update.outputs.sha }}
+          PUBLISH_URL: ${{ steps.publish.outputs.url }}
+          PUBLISH_RUNS_URL: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/ci-cd-publish.yml
           JOB_STATUS: ${{ job.status }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit
         run: |
@@ -135,7 +162,13 @@ jobs:
               echo "### Bump of the AT environments to ${IMAGE_TAG:-?} failed"
             elif [ "${CHANGED}" = true ]; then
               echo "### Bumped the AT environments to ${IMAGE_TAG}"
-              echo "Pinned with commit [${PIN_SHA:0:7}](${COMMIT_URL}/${PIN_SHA}) on main. Publish is started for the commit."
+              echo "Pinned with commit [${PIN_SHA:0:7}](${COMMIT_URL}/${PIN_SHA}) on main."
+              echo
+              if [ -n "${PUBLISH_URL}" ]; then
+                echo "Publish was started. Follow it, with the Flux reconcile, here: ${PUBLISH_URL}"
+              else
+                echo "Publish was started, but its run was not found. See the runs of Publish (automatic): ${PUBLISH_RUNS_URL}"
+              fi
             else
               echo "### The AT environments are already at ${IMAGE_TAG}"
               echo "Nothing was committed and nothing is published."
@@ -145,11 +178,3 @@ jobs:
               cat "${RUNNER_TEMP}/pins.md"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # The commit above is pushed with GITHUB_TOKEN, which does not start the push-triggered
-      # Publish workflow. workflow_dispatch is exempt from that rule.
-      - name: Start publish
-        if: steps.update.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ci-cd-publish.yml --ref main
