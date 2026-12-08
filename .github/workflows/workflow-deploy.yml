@@ -47,6 +47,10 @@ on:
         required: true
       DIS_SYNCROOT_AZURE_TENANT_ID:
         required: true
+      DIS_IMAGE_PIN_CLIENT_ID:
+        required: true
+      DIS_IMAGE_PIN_PRIVATE_KEY:
+        required: true
 
 permissions: {}
 
@@ -252,16 +256,24 @@ jobs:
     concurrency:
       group: main-writes
       cancel-in-progress: false
-    permissions:
-      contents: write
+    permissions: {}
     outputs:
       sha: ${{ steps.update.outputs.sha }}
     steps:
+      - name: Create the app token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.DIS_IMAGE_PIN_CLIENT_ID }}
+          private-key: ${{ secrets.DIS_IMAGE_PIN_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
           # The push below uses the credential that checkout stores, so it has to stay.
           persist-credentials: true
 
@@ -278,8 +290,8 @@ jobs:
           file="manifests/image/${ENVIRONMENT}/kustomization.yaml"
           [ -f "${file}" ] || { echo "::error::${file} not found"; exit 1; }
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "dis-image-pin[bot]"
+          git config user.email "dis-image-pin[bot]@users.noreply.github.com"
 
           # Re-derive the edit from the current tip on every attempt: a run that loses the race
           # just applies its tag on top of the winner, so concurrent pushes never conflict.
@@ -295,7 +307,7 @@ jobs:
               exit 0
             fi
 
-            git commit -q -am "chore: deploy ${IMAGE_TAG} to ${ENVIRONMENT}" -m "Run by ${RUN_BY}: ${RUN_URL}"
+            git commit -q -am "chore: deploy ${IMAGE_TAG} to ${ENVIRONMENT} [skip ci]" -m "Run by ${RUN_BY}: ${RUN_URL}"
 
             echo "Push attempt ${attempt}..."
             if git push origin HEAD:refs/heads/main; then
@@ -310,8 +322,8 @@ jobs:
           echo "::error::Could not push after 5 attempts"
           exit 1
 
-  # The commit above is pushed with GITHUB_TOKEN, which does not start ci-cd-publish.yml, so the
-  # artifacts for it are published here.
+  # The commit above has [skip ci], so the push does not start ci-cd-publish.yml. The artifacts
+  # for it are published here.
   publish:
     name: Publish
     needs: bump

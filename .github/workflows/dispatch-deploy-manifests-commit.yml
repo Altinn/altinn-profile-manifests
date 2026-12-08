@@ -33,9 +33,11 @@ jobs:
       kind: manifests-commit
       value: ${{ inputs.commit }}
     permissions:
-      contents: write
+      contents: read
       id-token: write
     secrets:
       DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
       DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
       DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
+      DIS_IMAGE_PIN_CLIENT_ID: ${{ secrets.DIS_IMAGE_PIN_CLIENT_ID }}
+      DIS_IMAGE_PIN_PRIVATE_KEY: ${{ secrets.DIS_IMAGE_PIN_PRIVATE_KEY }}
