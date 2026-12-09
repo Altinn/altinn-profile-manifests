@@ -154,8 +154,9 @@ jobs:
               tip="$(gh api "repos/Altinn/altinn-profile/branches/${encoded}" --jq .commit.sha 2>/dev/null)" \
                 || fail "'${VALUE}' is not a branch of the app repo."
               image_tag="${slug}-${tip:0:7}"
-              scripts/image-exists.sh "${image_tag}"
-              case $? in
+              rc=0
+              scripts/image-exists.sh "${image_tag}" || rc=$?
+              case ${rc} in
                 0) branch_note="the image of the newest commit of the branch \`${VALUE}\` (\`${tip:0:7}\`)" ;;
                 1) fail "The newest commit of '${VALUE}' (${tip:0:7}) has no image. Build it first: https://github.com/Altinn/altinn-profile/actions/workflows/build-image.yml (Run workflow, Use workflow from: ${VALUE})." ;;
                 *) exit 1 ;;
@@ -186,10 +187,11 @@ jobs:
               || fail "PROD only takes a release that TT02 is pinned to. TT02 is on '${tt02_tag}', not '${image_tag}'. Deploy it to TT02 first."
           fi
 
-          scripts/image-exists.sh "${image_tag}"
-          case $? in
+          rc=0
+          scripts/image-exists.sh "${image_tag}" || rc=$?
+          case ${rc} in
             0) ;;
-            1) fail "ghcr.io/altinn/altinn-profile:${image_tag} does not exist." ;;
+            1) fail "No image '${image_tag}' found at ghcr.io/altinn/altinn-profile. Check the version, or build the image first." ;;
             *) exit 1 ;;
           esac
 
