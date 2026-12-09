@@ -64,6 +64,7 @@ jobs:
       mode: ${{ steps.resolve.outputs.mode }}
       short_sha: ${{ steps.plan.outputs.short_sha }}
       image_tag: ${{ steps.plan.outputs.image_tag }}
+      error: ${{ steps.plan.outputs.error || steps.resolve.outputs.error }}
     steps:
       - name: Resolve what to deploy
         id: resolve
@@ -76,7 +77,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          fail() { echo "::error::$*"; exit 1; }
+          fail() { echo "::error::$*"; echo "error=$(printf '%s' "$*" | tr '\r\n' '  ')" >> "$GITHUB_OUTPUT"; exit 1; }
 
           [ "${WORKFLOW_REF}" = refs/heads/main ] \
             || fail "Run this workflow from main (it is '${WORKFLOW_REF}')."
@@ -140,7 +141,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -uo pipefail
-          fail() { echo "::error::$*"; exit 1; }
+          fail() { echo "::error::$*"; echo "error=$(printf '%s' "$*" | tr '\r\n' '  ')" >> "$GITHUB_OUTPUT"; exit 1; }
 
           branch_note=""
           if [ "${MODE}" = tag ]; then
@@ -369,6 +370,7 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           IMAGE_TAG: ${{ needs.plan.outputs.image_tag }}
           PLAN: ${{ needs.plan.result }}
+          PLAN_ERROR: ${{ needs.plan.outputs.error }}
           GATE_TT02: ${{ needs.gate-tt02.result }}
           GATE_PROD: ${{ needs.gate-prod.result }}
           BUMP: ${{ needs.bump.result }}
@@ -392,6 +394,10 @@ jobs:
               echo "### Deployed ${IMAGE_TAG} to ${ENVIRONMENT}"
             else
               echo "### Not deployed to ${ENVIRONMENT}"
+            fi
+            if [ -n "${PLAN_ERROR}" ]; then
+              echo
+              echo "**Why:** ${PLAN_ERROR}"
             fi
             echo
             echo "| Step | Result |"
