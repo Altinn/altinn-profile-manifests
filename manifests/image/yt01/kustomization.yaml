@@ -5,4 +5,4 @@ apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 images:
   - name: altinncr.azurecr.io/ghcr.io/altinn/altinn-profile
-    newTag: "feature-dashboard-resource-notification-settings-8de6b21"
+    newTag: "1.2.0"
