@@ -251,7 +251,8 @@ jobs:
   # A new app version is pinned with a commit on main, so git keeps the history of what each
   # environment was moved to, and by whom.
   bump:
-    name: Pin ${{ needs.plan.outputs.image_tag }} for ${{ inputs.environment }}
+    # A fixed name: GitHub shows a skipped job's expression text as it is.
+    name: Pin the image tag
     needs: [plan, gate-tt02, gate-prod]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'tag' && contains(fromJSON('["success","skipped"]'), needs.gate-tt02.result) && contains(fromJSON('["success","skipped"]'), needs.gate-prod.result) }}
     runs-on: ubuntu-latest
