@@ -69,4 +69,4 @@ The file name starts with how the workflow is started:
 - The `DIS_SYNCROOT_AZURE_*` secrets, created by the platform team.
 - GitHub environments `TT02` and `PROD`, with required reviewers if the gates should wait for someone.
 - A token in the app repo that may dispatch events to this repo.
-- `main` must not require pull requests for now. The **Deploy** workflows and **Bump image tag** push their pin commits straight to `main` with the workflow's own token, which can't be added to a ruleset bypass list. Requiring pull requests needs a GitHub App that can bypass the ruleset (requested in Altinn/altinn-platform#4493).
+- The `DIS_IMAGE_PIN_CLIENT_ID` and `DIS_IMAGE_PIN_PRIVATE_KEY` secrets of the `dis-image-pin` GitHub App. The **Deploy** workflows and **Bump image tag** push their pin commits straight to `main` as the app, so the app has to be installed on this repo and be on the bypass list of the ruleset on `main`. The commits have `[skip ci]`, so the push does not start **Publish (automatic)** a second time.

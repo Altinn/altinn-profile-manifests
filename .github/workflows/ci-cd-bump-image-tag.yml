@@ -11,8 +11,7 @@ run-name: Bump the AT environments to ${{ github.event.client_payload.image_tag 
 # or PROD, run one of the Deploy workflows instead (TT02 and PROD behind approval gates).
 #
 # Needs a token for the dispatch that can write to this repo. The commit is pushed with the
-# workflow's own token, so main must not require pull requests until a GitHub App can bypass the
-# ruleset (Altinn/altinn-platform#4493).
+# dis-image-pin GitHub App.
 on:
   repository_dispatch:
     types: [update_image_tag]
@@ -28,15 +27,23 @@ jobs:
       group: main-writes
       cancel-in-progress: false
     permissions:
-      contents: write
       actions: write
     steps:
+      - name: Create the app token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.DIS_IMAGE_PIN_CLIENT_ID }}
+          private-key: ${{ secrets.DIS_IMAGE_PIN_PRIVATE_KEY }}
+          permission-contents: write
+
       # Track the live branch: a run that waited in the queue must not build on a stale tip.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
           # The push below uses the credential that checkout stores, so it has to stay.
           persist-credentials: true
 
@@ -70,8 +77,8 @@ jobs:
             [ -f "manifests/image/${env}/kustomization.yaml" ] || { echo "::error::manifests/image/${env}/kustomization.yaml not found"; exit 1; }
           done
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "dis-image-pin[bot]"
+          git config user.email "dis-image-pin[bot]@users.noreply.github.com"
 
           # Each environment goes to the tag on its own: one that is already on it stays as it is.
           declare -A before
@@ -104,7 +111,7 @@ jobs:
               exit 0
             fi
 
-            git commit -am "chore: bump AT image tags to ${IMAGE_TAG}"
+            git commit -am "chore: bump AT image tags to ${IMAGE_TAG} [skip ci]"
 
             echo "Push attempt ${attempt}..."
             if git push origin HEAD:refs/heads/main; then
@@ -121,8 +128,8 @@ jobs:
           echo "::error::Could not push after 5 attempts"
           exit 1
 
-      # The pin commit from "Update the tags and push" is pushed with GITHUB_TOKEN, which does not
-      # start the push-triggered Publish workflow. workflow_dispatch is exempt from that rule.
+      # The app token starts workflows, so the pin commit has [skip ci] to stop the push from
+      # starting Publish. Publish is started here, once.
       - name: Start publish
         id: publish
         if: steps.update.outputs.changed == 'true'
