@@ -64,6 +64,7 @@ jobs:
       mode: ${{ steps.resolve.outputs.mode }}
       short_sha: ${{ steps.plan.outputs.short_sha }}
       image_tag: ${{ steps.plan.outputs.image_tag }}
+      error: ${{ steps.plan.outputs.error || steps.resolve.outputs.error }}
     steps:
       - name: Resolve what to deploy
         id: resolve
@@ -76,7 +77,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          fail() { echo "::error::$*"; exit 1; }
+          fail() { echo "::error::$*"; echo "error=$(printf '%s' "$*" | tr '\r\n' '  ')" >> "$GITHUB_OUTPUT"; exit 1; }
 
           [ "${WORKFLOW_REF}" = refs/heads/main ] \
             || fail "Run this workflow from main (it is '${WORKFLOW_REF}')."
@@ -140,7 +141,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -uo pipefail
-          fail() { echo "::error::$*"; exit 1; }
+          fail() { echo "::error::$*"; echo "error=$(printf '%s' "$*" | tr '\r\n' '  ')" >> "$GITHUB_OUTPUT"; exit 1; }
 
           branch_note=""
           if [ "${MODE}" = tag ]; then
@@ -153,8 +154,9 @@ jobs:
               tip="$(gh api "repos/Altinn/altinn-profile/branches/${encoded}" --jq .commit.sha 2>/dev/null)" \
                 || fail "'${VALUE}' is not a branch of the app repo."
               image_tag="${slug}-${tip:0:7}"
-              scripts/image-exists.sh "${image_tag}"
-              case $? in
+              rc=0
+              scripts/image-exists.sh "${image_tag}" || rc=$?
+              case ${rc} in
                 0) branch_note="the image of the newest commit of the branch \`${VALUE}\` (\`${tip:0:7}\`)" ;;
                 1) fail "The newest commit of '${VALUE}' (${tip:0:7}) has no image. Build it first: https://github.com/Altinn/altinn-profile/actions/workflows/build-image.yml (Run workflow, Use workflow from: ${VALUE})." ;;
                 *) exit 1 ;;
@@ -185,10 +187,11 @@ jobs:
               || fail "PROD only takes a release that TT02 is pinned to. TT02 is on '${tt02_tag}', not '${image_tag}'. Deploy it to TT02 first."
           fi
 
-          scripts/image-exists.sh "${image_tag}"
-          case $? in
+          rc=0
+          scripts/image-exists.sh "${image_tag}" || rc=$?
+          case ${rc} in
             0) ;;
-            1) fail "ghcr.io/altinn/altinn-profile:${image_tag} does not exist." ;;
+            1) fail "No image '${image_tag}' found at ghcr.io/altinn/altinn-profile. Check the version, or build the image first." ;;
             *) exit 1 ;;
           esac
 
@@ -248,7 +251,8 @@ jobs:
   # A new app version is pinned with a commit on main, so git keeps the history of what each
   # environment was moved to, and by whom.
   bump:
-    name: Pin ${{ needs.plan.outputs.image_tag }} for ${{ inputs.environment }}
+    # A fixed name: GitHub shows a skipped job's expression text as it is.
+    name: Pin the image tag
     needs: [plan, gate-tt02, gate-prod]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'tag' && contains(fromJSON('["success","skipped"]'), needs.gate-tt02.result) && contains(fromJSON('["success","skipped"]'), needs.gate-prod.result) }}
     runs-on: ubuntu-latest
@@ -369,6 +373,8 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           IMAGE_TAG: ${{ needs.plan.outputs.image_tag }}
           PLAN: ${{ needs.plan.result }}
+          PLAN_ERROR: ${{ needs.plan.outputs.error }}
+          DEPLOY_ERROR: ${{ needs.deploy.outputs.error }}
           GATE_TT02: ${{ needs.gate-tt02.result }}
           GATE_PROD: ${{ needs.gate-prod.result }}
           BUMP: ${{ needs.bump.result }}
@@ -392,6 +398,11 @@ jobs:
               echo "### Deployed ${IMAGE_TAG} to ${ENVIRONMENT}"
             else
               echo "### Not deployed to ${ENVIRONMENT}"
+            fi
+            reason="${PLAN_ERROR:-${DEPLOY_ERROR}}"
+            if [ -n "${reason}" ]; then
+              echo
+              echo "**Why:** ${reason}"
             fi
             echo
             echo "| Step | Result |"
