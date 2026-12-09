@@ -15,6 +15,10 @@ on:
         description: Short commit sha of the artifacts to deploy, as pushed by ci-cd-publish.yml.
         type: string
         required: true
+    outputs:
+      error:
+        description: Why the deploy failed, when it did.
+        value: ${{ jobs.promote.outputs.error }}
     secrets:
       DIS_SYNCROOT_AZURE_CLIENT_ID:
         required: true
@@ -43,6 +47,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      error: ${{ steps.hint.outputs.error }}
     steps:
       - name: Validate inputs
         env:
@@ -82,11 +88,14 @@ jobs:
           azure_tenant_id: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
 
       - name: Hint on failure
+        id: hint
         if: failure()
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          echo "::error::If the artifacts for ${TAG} were not found: only commits that ci-cd-publish.yml has pushed can be deployed. Check that the Publish run for that commit succeeded."
+          msg="Deploying ${TAG} failed. If the artifacts were not found: only commits that ci-cd-publish.yml has pushed can be deployed. Check that the Publish run for that commit succeeded."
+          echo "::error::${msg}"
+          echo "error=${msg}" >> "$GITHUB_OUTPUT"
 
       - name: Summary
         env:

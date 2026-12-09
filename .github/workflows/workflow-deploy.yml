@@ -373,6 +373,7 @@ jobs:
           IMAGE_TAG: ${{ needs.plan.outputs.image_tag }}
           PLAN: ${{ needs.plan.result }}
           PLAN_ERROR: ${{ needs.plan.outputs.error }}
+          DEPLOY_ERROR: ${{ needs.deploy.outputs.error }}
           GATE_TT02: ${{ needs.gate-tt02.result }}
           GATE_PROD: ${{ needs.gate-prod.result }}
           BUMP: ${{ needs.bump.result }}
@@ -397,9 +398,10 @@ jobs:
             else
               echo "### Not deployed to ${ENVIRONMENT}"
             fi
-            if [ -n "${PLAN_ERROR}" ]; then
+            reason="${PLAN_ERROR:-${DEPLOY_ERROR}}"
+            if [ -n "${reason}" ]; then
               echo
-              echo "**Why:** ${PLAN_ERROR}"
+              echo "**Why:** ${reason}"
             fi
             echo
             echo "| Step | Result |"
