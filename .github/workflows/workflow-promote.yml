@@ -89,6 +89,7 @@ jobs:
 
       # Best effort: without it Flux still picks the change up on its next poll.
       - name: Trigger Flux reconcile
+        id: reconcile
         continue-on-error: true
         uses: Altinn/altinn-platform/actions/flux/trigger-reconcile@6546996786e8c5eca80aefe45edd601c66784539 # main
         with:
@@ -109,14 +110,20 @@ jobs:
       - name: Summary
         env:
           TAG: ${{ inputs.tag }}
+          RECONCILE: ${{ steps.reconcile.outcome }}
         run: |
           {
             echo "### Moved ${ENVIRONMENT} to commit ${TAG}"
             echo "The \`${ENVIRONMENT}\` tag now points at the manifests and syncroot artifacts of commit \`${TAG}\`."
             echo
-            echo "Flux was asked to reconcile right away. If that step failed, it picks the change up within 10 minutes. To follow it, with the cluster of the environment selected:"
-            echo '```sh'
-            echo "flux reconcile source oci manifests -n product-profile"
+            if [[ "${RECONCILE}" == "success" ]]; then
+              echo "Flux was asked to reconcile and should pick it up within a minute. To follow it, with the cluster of the environment selected:"
+              echo '```sh'
+            else
+              echo "Flux could not be triggered, so it picks the change up within 10 minutes. To follow it, or to force it, with the cluster of the environment selected:"
+              echo '```sh'
+              echo "flux reconcile source oci manifests -n product-profile"
+            fi
             echo "flux get kustomizations -n product-profile"
             echo "kubectl -n product-profile rollout status deploy/altinn-profile"
             echo '```'
