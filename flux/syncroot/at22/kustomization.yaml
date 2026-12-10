@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: product-profile
 resources:
   - ../base
+  - profile-receiver.yaml
 patches:
   - target:
       kind: OCIRepository

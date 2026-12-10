@@ -1,0 +1,19 @@
+apiVersion: notification.toolkit.fluxcd.io/v1
+kind: Receiver
+metadata:
+  name: profile-manifests
+  namespace: product-profile
+spec:
+  type: generic-oidc
+  oidcProviders:
+    - issuerURL: https://token.actions.githubusercontent.com
+      audience: https://ops.prod.dis.altinn.cloud/flux-webhook
+      validations:
+        - expression: claims.repository_owner_id == '5949420' && claims.repository_id == '1445745120'
+          message: token is not issued to the publishing repository
+        - expression: claims.ref == 'refs/heads/main'
+          message: token is not issued for the main branch
+  resources:
+    - apiVersion: source.toolkit.fluxcd.io/v1
+      kind: OCIRepository
+      name: manifests
