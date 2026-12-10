@@ -5,4 +5,4 @@ apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 images:
   - name: altinncr.azurecr.io/ghcr.io/altinn/altinn-profile
-    newTag: "main-27f350c"
+    newTag: "main-d258f22"
