@@ -1,0 +1,156 @@
+name: Deploy apply (reusable)
+
+# The last part of a deploy, called by the dispatch-deploy-*.yml workflows after the plan and the
+# pin: publishes the pin commit, moves the environment tag and writes the summary of the run.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Environment to deploy to (at22, at23, yt01, tt02, prod).
+        type: string
+        required: true
+      plan_result:
+        description: Result of the plan job.
+        type: string
+        required: false
+        default: ""
+      approval:
+        description: Result of the approval gate, empty if the environment has none.
+        type: string
+        required: false
+        default: ""
+      mode:
+        description: tag or commit.
+        type: string
+        required: false
+        default: ""
+      image_tag:
+        description: The app image tag.
+        type: string
+        required: false
+        default: ""
+      short_sha:
+        description: Short sha of the commit, in commit mode.
+        type: string
+        required: false
+        default: ""
+      plan_error:
+        description: Why the plan failed, if it did.
+        type: string
+        required: false
+        default: ""
+      pin_result:
+        description: Result of the pin job (success, skipped or failure).
+        type: string
+        required: false
+        default: ""
+      pin_sha:
+        description: The commit on main that holds the pin.
+        type: string
+        required: false
+        default: ""
+    secrets:
+      DIS_SYNCROOT_AZURE_CLIENT_ID:
+        required: true
+      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID:
+        required: true
+      DIS_SYNCROOT_AZURE_TENANT_ID:
+        required: true
+
+permissions: {}
+
+jobs:
+  # The pin commit has [skip ci], so its artifacts are published here.
+  publish:
+    name: Publish
+    if: ${{ !cancelled() && inputs.pin_result == 'success' }}
+    uses: ./.github/workflows/workflow-publish-artifacts.yml
+    with:
+      sha: ${{ inputs.pin_sha }}
+    permissions:
+      contents: read
+      id-token: write
+    secrets:
+      DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
+      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
+      DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
+
+  deploy:
+    name: Deploy
+    needs: publish
+    if: ${{ !cancelled() && inputs.plan_result == 'success' && contains(fromJSON('["", "success", "skipped"]'), inputs.approval) && contains(fromJSON('["success","skipped"]'), inputs.pin_result) && contains(fromJSON('["success","skipped"]'), needs.publish.result) }}
+    uses: ./.github/workflows/workflow-promote.yml
+    with:
+      environment: ${{ inputs.environment }}
+      tag: ${{ inputs.mode == 'tag' && needs.publish.outputs.short_sha || inputs.short_sha }}
+    permissions:
+      contents: read
+      id-token: write
+    secrets:
+      DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
+      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
+      DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
+
+  # Runs whatever the outcome, so the run page always says what happened.
+  result:
+    name: Result
+    needs: [publish, deploy]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Write the result
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          PLAN: ${{ inputs.plan_result }}
+          PLAN_ERROR: ${{ inputs.plan_error }}
+          DEPLOY_ERROR: ${{ needs.deploy.outputs.error }}
+          APPROVAL: ${{ inputs.approval }}
+          BUMP: ${{ inputs.pin_result }}
+          PIN_SHA: ${{ inputs.pin_sha }}
+          PUBLISH: ${{ needs.publish.result }}
+          DEPLOY: ${{ needs.deploy.result }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit
+        run: |
+          set -uo pipefail
+          label() {
+            case "$1" in
+              success) echo "done" ;;
+              skipped) echo "not run" ;;
+              failure) echo failed ;;
+              "") echo "not run" ;;
+              *) echo "$1" ;;
+            esac
+          }
+
+          {
+            if [ "${DEPLOY}" = success ]; then
+              echo "### Deployed ${IMAGE_TAG} to ${ENVIRONMENT}"
+            else
+              echo "### Not deployed to ${ENVIRONMENT}"
+            fi
+            reason="${PLAN_ERROR:-${DEPLOY_ERROR}}"
+            if [ -n "${reason}" ]; then
+              echo
+              echo "**Why:** ${reason}"
+            fi
+            echo
+            echo "| Step | Result |"
+            echo "| --- | --- |"
+            echo "| Plan | $(label "${PLAN}") |"
+            if [ -n "${APPROVAL}" ]; then
+              case "${APPROVAL}" in
+                success) echo "| Approval | approved |" ;;
+                failure) echo "| Approval | rejected |" ;;
+                *) echo "| Approval | $(label "${APPROVAL}") |" ;;
+              esac
+            fi
+            if [ "${BUMP}" = success ] && [ -n "${PIN_SHA}" ]; then
+              echo "| Pin | done, main at [${PIN_SHA:0:7}](${COMMIT_URL}/${PIN_SHA}) |"
+            else
+              echo "| Pin | $(label "${BUMP}") |"
+            fi
+            echo "| Publish | $(label "${PUBLISH}") |"
+            echo "| Deploy | $(label "${DEPLOY}") |"
+          } >> "$GITHUB_STEP_SUMMARY"
