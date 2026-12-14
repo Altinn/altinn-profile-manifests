@@ -47,10 +47,6 @@ on:
         required: true
       DIS_SYNCROOT_AZURE_TENANT_ID:
         required: true
-      DIS_IMAGE_PIN_CLIENT_ID:
-        required: true
-      DIS_IMAGE_PIN_PRIVATE_KEY:
-        required: true
 
 permissions: {}
 
@@ -233,7 +229,9 @@ jobs:
     needs: plan
     if: inputs.environment == 'tt02'
     runs-on: ubuntu-latest
-    environment: TT02
+    environment:
+      name: TT02
+      deployment: false
     permissions: {}
     steps:
       - run: echo "Approved for TT02"
@@ -256,6 +254,10 @@ jobs:
     needs: [plan, gate-tt02, gate-prod]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'tag' && contains(fromJSON('["success","skipped"]'), needs.gate-tt02.result) && contains(fromJSON('["success","skipped"]'), needs.gate-prod.result) }}
     runs-on: ubuntu-latest
+    # The app credentials are in this environment, which only main can use.
+    environment:
+      name: dis-image-pin
+      deployment: false
     # Everything that pushes to main takes turns.
     concurrency:
       group: main-writes
