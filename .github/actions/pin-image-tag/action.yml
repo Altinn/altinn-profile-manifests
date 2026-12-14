@@ -1,0 +1,91 @@
+name: Pin the image tag
+description: >-
+  Pins the app image tag of an environment with a commit on main, pushed as the dis-image-pin
+  GitHub App. Run it in a job with the dis-image-pin environment, and never log in to Azure there.
+
+inputs:
+  environment:
+    description: Environment to pin (at22, at23, yt01, tt02, prod).
+    required: true
+  image-tag:
+    description: The image tag to pin.
+    required: true
+  client-id:
+    description: Client ID of the dis-image-pin GitHub App.
+    required: true
+  private-key:
+    description: Private key of the dis-image-pin GitHub App.
+    required: true
+
+outputs:
+  sha:
+    description: The commit on main that holds the pin.
+    value: ${{ steps.update.outputs.sha }}
+
+runs:
+  using: composite
+  steps:
+    - name: Create the app token
+      id: app-token
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        client-id: ${{ inputs.client-id }}
+        private-key: ${{ inputs.private-key }}
+        permission-contents: write
+
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: main
+        path: repo
+        fetch-depth: 0
+        token: ${{ steps.app-token.outputs.token }}
+        # The push below uses the credential that checkout stores, so it has to stay.
+        persist-credentials: true
+
+    - name: Pin the tag and push
+      id: update
+      shell: bash
+      working-directory: repo
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        IMAGE_TAG: ${{ inputs.image-tag }}
+        RUN_BY: ${{ github.actor }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        set -euo pipefail
+
+        file="manifests/image/${ENVIRONMENT}/kustomization.yaml"
+        [ -f "${file}" ] || { echo "::error::${file} not found"; exit 1; }
+
+        git config user.name "dis-image-pin[bot]"
+        git config user.email "dis-image-pin[bot]@users.noreply.github.com"
+
+        # Re-derive the edit from the current tip on every attempt: a run that loses the race
+        # just applies its tag on top of the winner, so concurrent pushes never conflict.
+        for attempt in 1 2 3 4 5; do
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
+          git reset --hard refs/remotes/origin/main
+
+          yq -i '.images[0].newTag = strenv(IMAGE_TAG)' "${file}"
+
+          if git diff --quiet; then
+            echo "${ENVIRONMENT} is already pinned to ${IMAGE_TAG}."
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git commit -q -am "chore: deploy ${IMAGE_TAG} to ${ENVIRONMENT} [skip ci]" -m "Run by ${RUN_BY}: ${RUN_URL}"
+
+          echo "Push attempt ${attempt}..."
+          if git push origin HEAD:refs/heads/main; then
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Push rejected, another run pushed first. Trying again on the new tip..."
+          sleep $((attempt * 2))
+        done
+
+        echo "::error::Could not push after 5 attempts"
+        exit 1

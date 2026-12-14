@@ -22,6 +22,10 @@ jobs:
   bump:
     name: Bump the AT environments
     runs-on: ubuntu-latest
+    # The app credentials are in this environment, which only main can use.
+    environment:
+      name: dis-image-pin
+      deployment: false
     # Everything that pushes to main takes turns.
     concurrency:
       group: main-writes

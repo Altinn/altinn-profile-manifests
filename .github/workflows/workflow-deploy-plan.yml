@@ -1,7 +1,8 @@
-name: Deploy (reusable)
+name: Deploy plan (reusable)
 
-# The deploy itself, started by hand with one of the workflows that call this one: Deploy release,
-# Deploy branch and Deploy manifests commit (dispatch-deploy-*.yml). Always from main.
+# The first part of a deploy: checks what would be deployed and holds TT02 and PROD for approval.
+# It is called by Deploy release, Deploy branch and Deploy manifests commit (dispatch-deploy-*.yml),
+# which then pin the tag and call workflow-deploy-apply.yml. Always from main.
 #
 # 'kind' says what is deployed and 'value' is the one thing that identifies it:
 #
@@ -40,17 +41,25 @@ on:
         type: string
         required: false
         default: ""
-    secrets:
-      DIS_SYNCROOT_AZURE_CLIENT_ID:
-        required: true
-      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID:
-        required: true
-      DIS_SYNCROOT_AZURE_TENANT_ID:
-        required: true
-      DIS_IMAGE_PIN_CLIENT_ID:
-        required: true
-      DIS_IMAGE_PIN_PRIVATE_KEY:
-        required: true
+    outputs:
+      mode:
+        description: tag (a new app version is pinned) or commit (a commit of this repo as it is).
+        value: ${{ jobs.plan.outputs.mode }}
+      short_sha:
+        description: Short sha of the commit, in commit mode.
+        value: ${{ jobs.plan.outputs.short_sha }}
+      image_tag:
+        description: The app image tag.
+        value: ${{ jobs.plan.outputs.image_tag }}
+      error:
+        description: Why the plan failed, if it did.
+        value: ${{ jobs.plan.outputs.error }}
+      plan_result:
+        description: Result of the plan job.
+        value: ${{ jobs.outcome.outputs.plan_result }}
+      approval:
+        description: Result of the approval gate of the environment, empty if it has none.
+        value: ${{ jobs.outcome.outputs.approval }}
 
 permissions: {}
 
@@ -233,7 +242,9 @@ jobs:
     needs: plan
     if: inputs.environment == 'tt02'
     runs-on: ubuntu-latest
-    environment: TT02
+    environment:
+      name: TT02
+      deployment: false
     permissions: {}
     steps:
       - run: echo "Approved for TT02"
@@ -243,188 +254,22 @@ jobs:
     needs: plan
     if: inputs.environment == 'prod'
     runs-on: ubuntu-latest
-    environment: PROD
+    environment:
+      name: PROD
+      deployment: false
     permissions: {}
     steps:
       - run: echo "Approved for PROD"
 
-  # A new app version is pinned with a commit on main, so git keeps the history of what each
-  # environment was moved to, and by whom.
-  bump:
-    # A fixed name: GitHub shows a skipped job's expression text as it is.
-    name: Pin the image tag
+  # Job results are not workflow outputs, so the summary gets them from here.
+  outcome:
+    name: Outcome
     needs: [plan, gate-tt02, gate-prod]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode == 'tag' && contains(fromJSON('["success","skipped"]'), needs.gate-tt02.result) && contains(fromJSON('["success","skipped"]'), needs.gate-prod.result) }}
-    runs-on: ubuntu-latest
-    # Everything that pushes to main takes turns.
-    concurrency:
-      group: main-writes
-      cancel-in-progress: false
-    permissions: {}
-    outputs:
-      sha: ${{ steps.update.outputs.sha }}
-    steps:
-      - name: Create the app token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.DIS_IMAGE_PIN_CLIENT_ID }}
-          private-key: ${{ secrets.DIS_IMAGE_PIN_PRIVATE_KEY }}
-          permission-contents: write
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
-          # The push below uses the credential that checkout stores, so it has to stay.
-          persist-credentials: true
-
-      - name: Pin the tag and push
-        id: update
-        env:
-          ENVIRONMENT: ${{ inputs.environment }}
-          IMAGE_TAG: ${{ needs.plan.outputs.image_tag }}
-          RUN_BY: ${{ github.actor }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-
-          file="manifests/image/${ENVIRONMENT}/kustomization.yaml"
-          [ -f "${file}" ] || { echo "::error::${file} not found"; exit 1; }
-
-          git config user.name "dis-image-pin[bot]"
-          git config user.email "dis-image-pin[bot]@users.noreply.github.com"
-
-          # Re-derive the edit from the current tip on every attempt: a run that loses the race
-          # just applies its tag on top of the winner, so concurrent pushes never conflict.
-          for attempt in 1 2 3 4 5; do
-            git fetch origin +refs/heads/main:refs/remotes/origin/main
-            git reset --hard refs/remotes/origin/main
-
-            yq -i '.images[0].newTag = strenv(IMAGE_TAG)' "${file}"
-
-            if git diff --quiet; then
-              echo "${ENVIRONMENT} is already pinned to ${IMAGE_TAG}."
-              echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-
-            git commit -q -am "chore: deploy ${IMAGE_TAG} to ${ENVIRONMENT} [skip ci]" -m "Run by ${RUN_BY}: ${RUN_URL}"
-
-            echo "Push attempt ${attempt}..."
-            if git push origin HEAD:refs/heads/main; then
-              echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-
-            echo "Push rejected, another run pushed first. Trying again on the new tip..."
-            sleep $((attempt * 2))
-          done
-
-          echo "::error::Could not push after 5 attempts"
-          exit 1
-
-  # The commit above has [skip ci], so the push does not start ci-cd-publish.yml. The artifacts
-  # for it are published here.
-  publish:
-    name: Publish
-    needs: bump
-    # Without this the job is skipped when an earlier job in the chain (a gate) was skipped.
-    if: ${{ !cancelled() && needs.bump.result == 'success' }}
-    uses: ./.github/workflows/workflow-publish-artifacts.yml
-    with:
-      sha: ${{ needs.bump.outputs.sha }}
-    permissions:
-      contents: read
-      id-token: write
-    secrets:
-      DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
-      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
-      DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
-
-  deploy:
-    name: Deploy
-    needs: [plan, gate-tt02, gate-prod, bump, publish]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.gate-tt02.result) && contains(fromJSON('["success","skipped"]'), needs.gate-prod.result) && contains(fromJSON('["success","skipped"]'), needs.bump.result) && contains(fromJSON('["success","skipped"]'), needs.publish.result) }}
-    uses: ./.github/workflows/workflow-promote.yml
-    with:
-      environment: ${{ inputs.environment }}
-      tag: ${{ needs.plan.outputs.mode == 'tag' && needs.publish.outputs.short_sha || needs.plan.outputs.short_sha }}
-    permissions:
-      contents: read
-      id-token: write
-    secrets:
-      DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
-      DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
-      DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
-
-  # Runs whatever the outcome, so the run page always says what happened.
-  result:
-    name: Result
-    needs: [plan, gate-tt02, gate-prod, bump, publish, deploy]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     permissions: {}
+    outputs:
+      plan_result: ${{ needs.plan.result }}
+      approval: ${{ (inputs.environment == 'tt02' && needs.gate-tt02.result) || (inputs.environment == 'prod' && needs.gate-prod.result) || '' }}
     steps:
-      - name: Write the result
-        env:
-          ENVIRONMENT: ${{ inputs.environment }}
-          IMAGE_TAG: ${{ needs.plan.outputs.image_tag }}
-          PLAN: ${{ needs.plan.result }}
-          PLAN_ERROR: ${{ needs.plan.outputs.error }}
-          DEPLOY_ERROR: ${{ needs.deploy.outputs.error }}
-          GATE_TT02: ${{ needs.gate-tt02.result }}
-          GATE_PROD: ${{ needs.gate-prod.result }}
-          BUMP: ${{ needs.bump.result }}
-          PIN_SHA: ${{ needs.bump.outputs.sha }}
-          PUBLISH: ${{ needs.publish.result }}
-          DEPLOY: ${{ needs.deploy.result }}
-          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit
-        run: |
-          set -uo pipefail
-          label() {
-            case "$1" in
-              success) echo "done" ;;
-              skipped) echo "not run" ;;
-              failure) echo failed ;;
-              *) echo "$1" ;;
-            esac
-          }
-
-          {
-            if [ "${DEPLOY}" = success ]; then
-              echo "### Deployed ${IMAGE_TAG} to ${ENVIRONMENT}"
-            else
-              echo "### Not deployed to ${ENVIRONMENT}"
-            fi
-            reason="${PLAN_ERROR:-${DEPLOY_ERROR}}"
-            if [ -n "${reason}" ]; then
-              echo
-              echo "**Why:** ${reason}"
-            fi
-            echo
-            echo "| Step | Result |"
-            echo "| --- | --- |"
-            echo "| Plan | $(label "${PLAN}") |"
-            case "${ENVIRONMENT}" in
-              tt02) gate="${GATE_TT02}" ;;
-              prod) gate="${GATE_PROD}" ;;
-              *) gate="" ;;
-            esac
-            if [ -n "${gate}" ]; then
-              case "${gate}" in
-                success) echo "| Approval | approved |" ;;
-                failure) echo "| Approval | rejected |" ;;
-                *) echo "| Approval | $(label "${gate}") |" ;;
-              esac
-            fi
-            if [ "${BUMP}" = success ] && [ -n "${PIN_SHA}" ]; then
-              echo "| Pin | done, main at [${PIN_SHA:0:7}](${COMMIT_URL}/${PIN_SHA}) |"
-            else
-              echo "| Pin | $(label "${BUMP}") |"
-            fi
-            echo "| Publish | $(label "${PUBLISH}") |"
-            echo "| Deploy | $(label "${DEPLOY}") |"
-          } >> "$GITHUB_STEP_SUMMARY"
+      - run: echo "Plan ${{ needs.plan.result }}"

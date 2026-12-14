@@ -3,7 +3,7 @@ run-name: Deploy manifests commit ${{ inputs.commit || 'main' }} to ${{ inputs.e
 
 # Deploys a commit of this repo as it is, for a rollback or for a config change that needs no new
 # app image. Always run it from main ("Use workflow from": main). Nothing is committed.
-# See workflow-deploy.yml for the rules, including the approval gates of TT02 and PROD.
+# See workflow-deploy-plan.yml for the rules, including the approval gates of TT02 and PROD.
 on:
   workflow_dispatch:
     inputs:
@@ -25,13 +25,30 @@ on:
 permissions: {}
 
 jobs:
-  deploy:
-    name: Deploy
-    uses: ./.github/workflows/workflow-deploy.yml
+  plan:
+    name: Plan and approval
+    uses: ./.github/workflows/workflow-deploy-plan.yml
     with:
       environment: ${{ inputs.environment }}
       kind: manifests-commit
       value: ${{ inputs.commit }}
+    permissions:
+      contents: read
+
+  apply:
+    name: Deploy
+    needs: plan
+    if: ${{ always() }}
+    uses: ./.github/workflows/workflow-deploy-apply.yml
+    with:
+      environment: ${{ inputs.environment }}
+      plan_result: ${{ needs.plan.outputs.plan_result }}
+      approval: ${{ needs.plan.outputs.approval }}
+      mode: ${{ needs.plan.outputs.mode }}
+      image_tag: ${{ needs.plan.outputs.image_tag }}
+      short_sha: ${{ needs.plan.outputs.short_sha }}
+      plan_error: ${{ needs.plan.outputs.error }}
+      pin_result: skipped
     permissions:
       contents: read
       id-token: write
@@ -39,5 +56,3 @@ jobs:
       DIS_SYNCROOT_AZURE_CLIENT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_CLIENT_ID }}
       DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID: ${{ secrets.DIS_SYNCROOT_AZURE_SUBSCRIPTION_ID }}
       DIS_SYNCROOT_AZURE_TENANT_ID: ${{ secrets.DIS_SYNCROOT_AZURE_TENANT_ID }}
-      DIS_IMAGE_PIN_CLIENT_ID: ${{ secrets.DIS_IMAGE_PIN_CLIENT_ID }}
-      DIS_IMAGE_PIN_PRIVATE_KEY: ${{ secrets.DIS_IMAGE_PIN_PRIVATE_KEY }}

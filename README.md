@@ -32,7 +32,7 @@ Three workflows deploy by hand. Run one from `main`, with the environment and on
 
 Released versions are listed in the [packages of the app repo](https://github.com/Altinn/altinn-profile/pkgs/container/altinn-profile). For a branch, the newest commit must have an image: if it doesn't, the deploy stops and links to **Build image** in the app repo. The plan summary shows what the environment runs now and what it will run, which is what a TT02 or PROD approver should check.
 
-The three share the logic in `workflow-deploy.yml`. TT02 and PROD only take releases (`X.Y.Z`) and hotfix branches (`hotfix/...`). A release only goes to PROD if TT02 is pinned to it. A hotfix branch, and a rollback with **Deploy manifests commit**, are exempt.
+The three share the logic in `workflow-deploy-plan.yml` and `workflow-deploy-apply.yml`, and the pin in `.github/actions/pin-image-tag`. TT02 and PROD only take releases (`X.Y.Z`) and hotfix branches (`hotfix/...`). A release only goes to PROD if TT02 is pinned to it. A hotfix branch, and a rollback with **Deploy manifests commit**, are exempt.
 
 The app version is data in `manifests/image/<env>/kustomization.yaml`, so what an environment runs is always the commit it follows, and the git history shows who moved it and when.
 
@@ -59,7 +59,8 @@ The file name starts with how the workflow is started:
 | `dispatch-deploy-release.yml` | Deploy release | Someone, from `main` |
 | `dispatch-deploy-branch.yml` | Deploy branch | Someone, from `main` |
 | `dispatch-deploy-manifests-commit.yml` | Deploy manifests commit | Someone, from `main` |
-| `workflow-deploy.yml` | Deploy (reusable) | The three Deploy workflows |
+| `workflow-deploy-plan.yml` | Deploy plan (reusable) | The three Deploy workflows: the plan and the TT02 and PROD approval |
+| `workflow-deploy-apply.yml` | Deploy apply (reusable) | The three Deploy workflows: publish, promote and the run summary |
 | `workflow-publish-artifacts.yml` | Publish artifacts (reusable) | Publish and Deploy |
 | `workflow-promote.yml` | Promote (reusable) | Publish and Deploy |
 | `workflow-validate.yml` | Validate | Pull requests, and before every publish |
@@ -69,4 +70,4 @@ The file name starts with how the workflow is started:
 - The `DIS_SYNCROOT_AZURE_*` secrets, created by the platform team.
 - GitHub environments `TT02` and `PROD`, with required reviewers if the gates should wait for someone.
 - A token in the app repo that may dispatch events to this repo.
-- The `DIS_IMAGE_PIN_CLIENT_ID` and `DIS_IMAGE_PIN_PRIVATE_KEY` secrets of the `dis-image-pin` GitHub App. The **Deploy** workflows and **Bump image tag** push their pin commits straight to `main` as the app, so the app has to be installed on this repo and be on the bypass list of the ruleset on `main`. The commits have `[skip ci]`, so the push does not start **Publish (automatic)** a second time.
+- The `DIS_IMAGE_PIN_CLIENT_ID` and `DIS_IMAGE_PIN_PRIVATE_KEY` secrets of the `dis-image-pin` GitHub App, in the `dis-image-pin` environment. The **Deploy** workflows and **Bump image tag** push their pin commits straight to `main` as the app, so the app has to be installed on this repo and be on the bypass list of the ruleset on `main`. The commits have `[skip ci]`, so the push does not start **Publish (automatic)** a second time.
