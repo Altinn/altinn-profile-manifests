@@ -47,6 +47,11 @@ on:
         required: true
       DIS_SYNCROOT_AZURE_TENANT_ID:
         required: true
+      # Read from environment.
+      DIS_IMAGE_PIN_CLIENT_ID:
+        required: false
+      DIS_IMAGE_PIN_PRIVATE_KEY:
+        required: false
 
 permissions: {}
 
