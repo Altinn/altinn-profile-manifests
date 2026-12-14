@@ -254,7 +254,9 @@ jobs:
     needs: plan
     if: inputs.environment == 'prod'
     runs-on: ubuntu-latest
-    environment: PROD
+    environment:
+      name: PROD
+      deployment: false
     permissions: {}
     steps:
       - run: echo "Approved for PROD"
