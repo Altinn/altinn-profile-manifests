@@ -1,0 +1,54 @@
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Provider
+metadata:
+  name: profile-github
+  namespace: product-profile
+spec:
+  type: githubdispatch
+  address: https://github.com/Altinn/altinn-profile
+  secretRef:
+    name: flux-dispatch-github-token
+---
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Alert
+metadata:
+  name: profile-reconciliation
+  namespace: product-profile
+spec:
+  providerRef:
+    name: profile-github
+  eventSeverity: info
+  eventSources:
+    - kind: Kustomization
+      name: profile-deploy
+  inclusionList:
+    - "^Health check passed in "
+  eventMetadata:
+    schema_version: "1"
+    product: profile
+    environment: at23
+    cluster: dis-core-at23-aks
+    repository: Altinn/altinn-profile
+---
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Alert
+metadata:
+  name: profile-errors
+  namespace: product-profile
+spec:
+  providerRef:
+    name: profile-github
+  eventSeverity: error
+  eventSources:
+    - kind: Kustomization
+      name: profile-deploy
+    - kind: Kustomization
+      name: profile-pre-deploy
+    - kind: OCIRepository
+      name: manifests
+  eventMetadata:
+    schema_version: "1"
+    product: profile
+    environment: at23
+    cluster: dis-core-at23-aks
+    repository: Altinn/altinn-profile
