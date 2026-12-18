@@ -7,7 +7,7 @@ spec:
   path: ./fake
   prune: true
   wait: true
-  timeout: 12m
+  timeout: 15m
   force: true
   targetNamespace: product-profile
   sourceRef:
