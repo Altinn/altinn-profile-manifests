@@ -46,3 +46,7 @@ patches:
             kind: Deployment
             name: altinn-profile
             namespace: product-profile
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: altinn-profile-missing
+            namespace: product-profile
