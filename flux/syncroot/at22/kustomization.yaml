@@ -4,6 +4,7 @@ namespace: product-profile
 resources:
   - ../base
   - profile-receiver.yaml
+  - profile-flux-results.yaml
 patches:
   - target:
       kind: OCIRepository
@@ -38,3 +39,10 @@ patches:
         name: profile-deploy
       spec:
         path: ./deploy/at22
+        timeout: 15m
+        retryInterval: 10m
+        healthChecks:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: altinn-profile
+            namespace: product-profile
